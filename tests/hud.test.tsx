@@ -65,6 +65,8 @@ const FILES: Record<string, string> = {
 const DIRS = new Set([HOME, `${HOME}/.claude`, `${HOME}/.claude/sessions`, CWD])
 
 let contextPercent = 23
+// Git processes the mod has started: a refresh's cost, counted by the width tests below.
+let gitRuns = 0
 // Each command's description, as the mod registered it.
 const registered: string[] = []
 // The /config rows the plugin wrote, as `[key, value]`.
@@ -72,6 +74,7 @@ let rows: [string, unknown][] = []
 
 function host(on: On, stored: Record<string, unknown> | null = {}) {
   rows = []
+  gitRuns = 0
   on('config.set', ($, e) => {
     rows.push([e.key, e.value])
     return { value: e.value }
@@ -104,6 +107,7 @@ function host(on: On, stored: Record<string, unknown> | null = {}) {
   })
   on('fs.write', () => ({ value: undefined }))
   on('process.run', ($, e) => {
+    if (/(^|\/)git$/.test(e.argv[0] ?? '')) gitRuns += 1
     const argv = e.argv.join(' ')
     let stdout = ''
     let exitCode = 0
@@ -992,4 +996,57 @@ test('another session\'s newer reading in the shared file is shown here', { opti
   } finally {
     delete FILES[READING_FILE]
   }
+})
+
+// Both prompt bands read the width off their render: the band above two cells in, the hint under
+// the prompt at full width. Only the band drawn may set it. When both set it, every render flipped
+// the width and re-scheduled a refresh, and that refresh re-rendered them: a loop that never stops.
+test('with the hint drawn below, re-rendering both bands costs one refresh, not one per render', { options: { position: 'below' } }, async ($, on) => {
+  const clock = host(on)
+  on('ui.render', ($, e) => {
+    const { Text } = $.ui.resolve(e)
+    return <Text key="core">? for shortcuts</Text>
+  })
+  await $.session.start({ cwd: CWD, surface: 'terminal', isInteractive: true })
+  for (let i = 0; i < 30; i++) await clock.settle()
+  const renderBoth = async () => {
+    for (const shown of [BAND, { ...HINT, viewport: { columns: 160, rows: 40 } }]) {
+      const ui = await $.ui.mount({ plugin: 'hudlite', surface: 'terminal', ...shown })
+      await ui.unmount()
+    }
+    await clock.advance(1_000)
+    for (let i = 0; i < 30; i++) await clock.settle()
+  }
+  const before = gitRuns
+  await renderBoth()
+  // The first pass changes the width, so one refresh runs.
+  expect(gitRuns > before).toBe(true)
+  const settled = gitRuns
+  for (let i = 0; i < 5; i++) await renderBoth()
+  expect(gitRuns - settled).toBe(0)
+})
+
+test('with the band drawn above, re-rendering both bands costs one refresh, not one per render', { options: { position: 'above' } }, async ($, on) => {
+  const clock = host(on)
+  on('ui.render', ($, e) => {
+    const { Box } = $.ui.resolve(e)
+    return <Box key="core" />
+  })
+  await $.session.start({ cwd: CWD, surface: 'terminal', isInteractive: true })
+  for (let i = 0; i < 30; i++) await clock.settle()
+  const band = { ...BAND, props: { ...BAND.props, bodyColumns: 100 } }
+  const renderBoth = async () => {
+    for (const shown of [band, { ...HINT, viewport: { columns: 120, rows: 40 } }]) {
+      const ui = await $.ui.mount({ plugin: 'hudlite', surface: 'terminal', ...shown })
+      await ui.unmount()
+    }
+    await clock.advance(1_000)
+    for (let i = 0; i < 30; i++) await clock.settle()
+  }
+  const before = gitRuns
+  await renderBoth()
+  expect(gitRuns > before).toBe(true)
+  const settled = gitRuns
+  for (let i = 0; i < 5; i++) await renderBoth()
+  expect(gitRuns - settled).toBe(0)
 })

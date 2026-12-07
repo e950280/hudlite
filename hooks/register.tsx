@@ -771,10 +771,13 @@ export const register: Register = (on, options) => {
   })
 
   on('ui.render', { component: 'AbovePrompt' }, async ($, e, next) => {
-      // Two cells in, as the engine indents the lines under the prompt.
-      trackWidth(e.props.bodyColumns - 2)
+      // Two cells in, as the engine indents the lines under the prompt. Only the band that is
+      // drawn sets the width: if both set it on every render, the width flips, each flip re-runs
+      // the refresh, and the refresh re-renders both.
+      const at = await read($, position)
+      if (at === 'above') trackWidth(e.props.bodyColumns - 2)
       const rows = await read($, lines)
-      if (e.props.hasSurvey || rows.length === 0 || (await read($, position)) !== 'above' || (await read($, isHidden)) || (await read($, isPicking))) {
+      if (e.props.hasSurvey || rows.length === 0 || at !== 'above' || (await read($, isHidden)) || (await read($, isPicking))) {
         return next(e)
       }
 
@@ -785,9 +788,11 @@ export const register: Register = (on, options) => {
   {
     // Under the prompt, where the statusline sat: the HUD, then the engine's hint line.
     on('ui.render', { component: 'PromptHint' }, async ($, e, next) => {
-      trackWidth(e.viewport?.columns)
+      // The same rule under the prompt: only the band drawn here sets the width.
+      const at = await read($, position)
+      if (at === 'below') trackWidth(e.viewport?.columns)
       const rows = await read($, lines)
-      if (rows.length === 0 || (await read($, position)) !== 'below' || (await read($, isHidden))) {
+      if (rows.length === 0 || at !== 'below' || (await read($, isHidden))) {
         return next(e)
       }
       const ui = $.ui.resolve(e)
